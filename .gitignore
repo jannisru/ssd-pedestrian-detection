@@ -1,0 +1,43 @@
+# --- Course-provided grading script (not authored by this repo's owner; not redistributed) ---
+# Kept locally for testing; users must supply their own AP/eval implementation.
+# See README ("Evaluation") for the expected calculate_ap_pr() interface.
+ssd/evallib.py
+
+# --- Dataset (not distributed with this repo — see scripts/get_data.sh) ---
+/data/
+
+# --- Trained weights & training/eval outputs (regenerable via ssd/train.py) ---
+*.pth
+*.pt
+*.ckpt
+runs/
+ssd/results.txt
+ssd/test_detections_*.txt
+ssd/ap_over_training.png
+ssd/pr_curve.png
+ssd/nms_output/
+*.log
+
+# --- Rendered demo overlays (default output of scripts/visualize_detections.py) ---
+# Would contain course test images with boxes drawn on them — not redistributed.
+/demo/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.env
+
+# --- OS / editor cruft ---
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# --- Claude Code machine-local settings (not portable; do not publish) ---
+.claude/
