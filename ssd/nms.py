@@ -2,14 +2,13 @@ from typing import List, Sequence, Tuple
 
 from .annotation import AnnotationRect
 
-# further imports
 from .label_grid import iou
 
 
 def non_maximum_suppression(
     boxes_scores: Sequence[Tuple[AnnotationRect, float]], threshold: float
 ) -> List[Tuple[AnnotationRect, float]]:
-    """Exercise 6.1
+    """Greedy IoU-based non-maximum suppression.
     @param boxes_scores: Sequence of tuples of annotations and scores
     @param threshold: Threshold for NMS
 

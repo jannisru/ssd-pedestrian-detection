@@ -1,13 +1,12 @@
 from typing import List
 import numpy as np
 
-# further Imports for Exercise 3.1c
 import os
 from PIL import Image, ImageDraw
 
 
 class AnnotationRect:
-    """Exercise 3.1"""
+    """Axis-aligned bounding box in pixel coordinates (x1, y1, x2, y2)."""
 
     def __init__(self, x1, y1, x2, y2):
         self.x1 = x1
@@ -28,7 +27,7 @@ class AnnotationRect:
 
 
 def read_groundtruth_file(path: str) -> List[AnnotationRect]:
-    """Exercise 3.1b"""
+    """Read a ``*.gt_data.txt`` ground-truth file into a list of AnnotationRects."""
     rects = []
 
     with open(path, "r") as file:
@@ -45,7 +44,7 @@ def read_groundtruth_file(path: str) -> List[AnnotationRect]:
     return rects
 
 
-# put your solution for exercise 3.1c wherever you deem it right
+# Standalone helper: find and visualize the image with the most annotations.
 PATH = "data/train"
 
 def max_annotations(way):
