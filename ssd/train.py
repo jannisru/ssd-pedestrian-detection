@@ -1,7 +1,7 @@
-# Assignment 8: Trainings- und Auswertungs-Treiber für die Bounding Box Regression.
-# Hier wird das Modell mit und ohne BBR trainiert und die Average Precision verglichen.
-# Geteilte Bausteine (Anchor Grid, NMS, AP-Berechnung, Negative-Sampling-Maske) werden aus den
-# vorherigen Assignments importiert; nur die BBR-spezifische Logik liegt neu in a8.
+# Training and evaluation driver for the SSD person detector with bounding-box regression.
+# Trains the multi-scale model and reports its Average Precision on the validation split.
+# Shared building blocks (anchor grid, NMS, AP calculation, negative-sampling mask) come from
+# the other modules in this package; this file holds the training loop and the BBR loss.
 
 from typing import List, Tuple
 import torch
@@ -19,8 +19,6 @@ from PIL import Image as PILImage
 
 from .annotation import AnnotationRect
 from .anchors import get_anchor_grid
-#                       
-#      
 from .nms import non_maximum_suppression
 from .evallib import calculate_ap_pr
 from .model import MmpNetBBR
@@ -82,15 +80,16 @@ def step(
     anchor_grid_t: torch.Tensor,
     bbr_lambda: float,
 ) -> float:
-    """Ein Trainingsschritt für das Multi-Scale-Modell. Das Modell liefert pro Detektionsskala ein
-    Tupel (Klassifikation, BBR-Adjustments); Klassifikations- und BBR-Loss werden je Skala gebildet
-    und aufsummiert. Der BBR-Loss läuft nur über die positiven Anker der jeweiligen Skala.
+    """One training step for the multi-scale model. The model returns a
+    (classification, BBR-adjustments) tuple per detection scale; the classification
+    and BBR losses are computed per scale and summed. The BBR loss runs only over
+    the positive anchors of each scale.
 
-    @param lbl_batch: Liste der Label-Grids (ein Batch-Tensor pro Skala), Reihenfolge wie anchor_grid_t
-    @param bbr_batch: Liste der BBR-Zielgitter (ein Batch-Tensor pro Skala)
-    @param anchor_grid_t: Liste der Anchor-Grids als Tensor (H, W, R, Wd, 4) je Skala auf dem Device
-    @param bbr_lambda: Gewichtung des BBR-Loss relativ zum Klassifikations-Loss
-    @return: Der (skalare) Gesamt-Loss des Batches als float
+    @param lbl_batch: list of label grids (one batch tensor per scale), ordered like anchor_grid_t
+    @param bbr_batch: list of BBR target grids (one batch tensor per scale)
+    @param anchor_grid_t: list of anchor grids as tensors (H, W, R, Wd, 4) per scale, on the device
+    @param bbr_lambda: weight of the BBR loss relative to the classification loss
+    @return: the (scalar) total loss of the batch as a float
     """
     model.train()
     optimizer.zero_grad()
@@ -228,7 +227,7 @@ def evaluate(
         ]
 
     det_boxes_scores = {}
-    for img_batch, _, _, image_ids in val_loader: 
+    for img_batch, _, _, image_ids in val_loader:
         batch_results = batch_inference(model, img_batch, device, anchor_grid, use_bbr)
         for image_id, detections in zip(image_ids.tolist(), batch_results):
             det_boxes_scores[image_id] = detections
@@ -280,7 +279,6 @@ def evaluate_test(
 
 def main():
     IMAGE_SIZE    = 512
-    SCALE_FACTOR  = 32
     BATCH_SIZE    = 4
     EPOCHS        = 80          # reproduces the 0.8039 run (best @ epoch 75/80)
     WARMUP_EPOCHS = 3
@@ -291,7 +289,7 @@ def main():
     np.random.seed(SEED)
     torch.manual_seed(SEED)
     # data paths come from ssd.paths (TRAIN_DIR / VAL_DIR / TEST_DIR)
-    BASE_DIR     = Path(__file__).resolve().parent  # change path for gpu                
+    BASE_DIR     = Path(__file__).resolve().parent  # outputs (checkpoint, results, plot) land here
 
     if torch.cuda.is_available():
         device = torch.device("cuda")
@@ -436,7 +434,7 @@ def main():
         ax.plot(range(1, EPOCHS + 1), ap_scores[config], label=config)
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Average Precision")
-    ax.set_title("AP over Training — with vs. without BBR")
+    ax.set_title("AP over Training")
     ax.legend()
     fig.savefig(str(BASE_DIR / "ap_over_training.png"), bbox_inches="tight")
     plt.close(fig)

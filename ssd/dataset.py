@@ -1,9 +1,7 @@
-# copy your dataset.py code from assignment 6 here
-# everything that you want points for has to be in this folder
-#
-# Assignment 8: Kopie des a7-Datasets, erweitert um ein BBR-Zielgitter. __getitem__ liefert nun
-# zusätzlich pro Anker die Koordinaten der am besten passenden Ground-Truth-Box, damit im Training
-# die Bounding-Box-Regression-Targets berechnet werden können.
+# Dataset and dataloader for the SSD person detector. Alongside the image and its
+# label grid, __getitem__ returns a per-anchor BBR target grid: the coordinates of
+# the best-matching ground-truth box for each anchor, used to train the
+# bounding-box regression head.
 
 from typing import Tuple
 import numpy as np

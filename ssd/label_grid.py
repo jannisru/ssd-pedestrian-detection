@@ -43,8 +43,8 @@ def get_label_grid(
     return (label_grid,)
 
 
-# Code for Exercise 4.2c; Runable in this file:
-# following imports are only relevant for Exercise 4.2c
+# Standalone visualization (run this file directly): overlays the positive-anchor
+# label grid and the ground-truth boxes onto a sample image.
 from pathlib import Path
 from PIL import Image, ImageDraw
 from .annotation import read_groundtruth_file
