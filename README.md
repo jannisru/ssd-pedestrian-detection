@@ -1,5 +1,7 @@
 # SSD Pedestrian Detection
 
+This project is the result of the multimedia project at the Universität Augsburg in the Sommersemester 2026. I finished this class with the best-in-class results and with an overall grade of 1.3 out of 5, where 1 is best. 
+
 A single-shot **person** detector (SSD-style, MobileNetV2 backbone) built from
 scratch in PyTorch — anchors, label assignment, CIoU regression, hard-negative
 mining, and cross-scale NMS all implemented by hand rather than pulled from a
