@@ -1,6 +1,5 @@
 # --- Course-provided grading script (not authored by this repo's owner; not redistributed) ---
-# Kept locally for testing; users must supply their own AP/eval implementation.
-# See README ("Evaluation") for the expected calculate_ap_pr() interface.
+# ssd/metrics.py is the repo's own implementation of the same protocol.
 ssd/evallib.py
 
 # --- Dataset (not distributed with this repo — see scripts/get_data.sh) ---
@@ -15,7 +14,6 @@ ssd/results.txt
 ssd/test_detections_*.txt
 ssd/ap_over_training.png
 ssd/pr_curve.png
-ssd/nms_output/
 *.log
 
 # --- Rendered demo overlays (default output of scripts/visualize_detections.py) ---
@@ -26,6 +24,7 @@ ssd/nms_output/
 __pycache__/
 *.py[cod]
 *.egg-info/
+.pytest_cache/
 .eggs/
 build/
 dist/

@@ -1,7 +1,8 @@
 # Training and evaluation driver for the SSD person detector with bounding-box regression.
-# Trains the multi-scale model and reports its Average Precision on the validation split.
-# Shared building blocks (anchor grid, NMS, AP calculation, negative-sampling mask) come from
-# the other modules in this package; this file holds the training loop and the BBR loss.
+# Trains the multi-scale model, tracks Average Precision on the validation split every epoch,
+# and exports test-set detections from the best epoch. Shared building blocks (anchor grid,
+# NMS, AP calculation) come from the other modules in this package; this file holds the
+# training loop and the IoU-based box-regression loss.
 
 from typing import List, Tuple
 import torch
@@ -20,7 +21,7 @@ from PIL import Image as PILImage
 from .annotation import AnnotationRect
 from .anchors import get_anchor_grid
 from .nms import non_maximum_suppression
-from .evallib import calculate_ap_pr
+from .metrics import calculate_ap_pr
 from .model import MmpNetBBR
 from .dataset import get_dataloader, MMP_Dataset
 from .bbr import get_bbr_loss, apply_bbr
@@ -31,7 +32,13 @@ BBR_LOSS_TYPE = "ciou"
 BBR_IMAGE_SIZE = 512
 
 
-def giou_loss(pred_boxes: torch.Tensor, gt_boxes: torch.Tensor) -> torch.Tensor:
+def iou_loss(pred_boxes: torch.Tensor, gt_boxes: torch.Tensor) -> torch.Tensor:
+    """IoU-family regression loss between matched (N, 4) x1y1x2y2 boxes.
+
+    Computes GIoU, DIoU or CIoU (Zheng et al., 2020) depending on BBR_LOSS_TYPE;
+    the final model uses CIoU. The CIoU trade-off weight alpha is treated as a
+    constant, as in the paper.
+    """
     inter_x1 = torch.max(pred_boxes[:, 0], gt_boxes[:, 0])
     inter_y1 = torch.max(pred_boxes[:, 1], gt_boxes[:, 1])
     inter_x2 = torch.min(pred_boxes[:, 2], gt_boxes[:, 2])
@@ -136,7 +143,7 @@ def step(
                     [pcx - 0.5 * pw, pcy - 0.5 * ph, pcx + 0.5 * pw, pcy + 0.5 * ph],
                     dim=1,
                 )
-                bbr_loss = giou_loss(pred_boxes / BBR_IMAGE_SIZE, gt_pos / BBR_IMAGE_SIZE)
+                bbr_loss = iou_loss(pred_boxes / BBR_IMAGE_SIZE, gt_pos / BBR_IMAGE_SIZE)
             scale_loss = cls_loss + bbr_lambda * bbr_loss
 
         loss = loss + scale_loss
@@ -343,99 +350,90 @@ def main():
         augmentation=AUGMENTATION,
     )
 
+    model = MmpNetBBR(len(anchor_widths_p16), len(aspect_ratios)).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4, weight_decay=1e-4)
+    warmup = torch.optim.lr_scheduler.LinearLR(
+        optimizer, start_factor=0.1, total_iters=WARMUP_EPOCHS,
+    )
+    cosine = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=max(1, EPOCHS - WARMUP_EPOCHS),
+    )
+    scheduler = torch.optim.lr_scheduler.SequentialLR(
+        optimizer, schedulers=[warmup, cosine], milestones=[WARMUP_EPOCHS],
+    )
 
-    configs = ["bbr"]
-    ap_scores = {}
+    ap_scores = []
     result_lines = []
+    best_ap = -1.0
+    best_epoch = 0
+    best_state = None
 
-    for config in configs:
-        use_bbr = (config == "bbr")
-        model = MmpNetBBR(len(anchor_widths_p16), len(aspect_ratios)).to(device)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4, weight_decay=1e-4)
-        warmup = torch.optim.lr_scheduler.LinearLR(
-            optimizer, start_factor=0.1, total_iters=WARMUP_EPOCHS,
-        )
-        cosine = torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max=max(1, EPOCHS - WARMUP_EPOCHS),
-        )
-        scheduler = torch.optim.lr_scheduler.SequentialLR(
-            optimizer, schedulers=[warmup, cosine], milestones=[WARMUP_EPOCHS],
-        )
-        ap_scores[config] = []
-        best_ap = -1.0
-        best_epoch = 0
-        best_state = None
-
-        for epoch in range(EPOCHS):
-            epoch_loss = 0.0
-            num_batches = len(train_loader)
-            for batch_idx, (img_batch, lbl_batch, bbr_batch, _) in enumerate(train_loader):
-                img_batch = img_batch.to(device)
-                lbl_batch = [l.to(device) for l in lbl_batch]
-                bbr_batch = [b.to(device) for b in bbr_batch]
-                epoch_loss += step(
-                    model, optimizer, img_batch, lbl_batch, bbr_batch,
-                    anchor_grids_t, BBR_LAMBDA,
-                )
-                if batch_idx % 200 == 0:
-                    print(f"  [{config}] epoch {epoch+1}/{EPOCHS}  train batch {batch_idx}/{num_batches}", flush=True)
-            avg_loss = epoch_loss / len(train_loader)
-            print(f"  [{config}] epoch {epoch+1}/{EPOCHS}  running validation...", flush=True)
-            ap = evaluate(model, device, anchor_grids, val_loader, use_bbr)
-            ap_scores[config].append(ap)
-            if ap > best_ap:
-                best_ap = ap
-                best_epoch = epoch + 1
-                best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-                # persist the best checkpoint immediately so this long,
-                # unattended run never loses the best epoch on a crash
-                torch.save(
-                    {
-                        "state_dict": best_state,
-                        "ap": best_ap,
-                        "epoch": best_epoch,
-                        "config": {
-                            "image_size": IMAGE_SIZE,
-                            "aspect_ratios": aspect_ratios,
-                            "anchor_widths_p16": anchor_widths_p16,
-                            "anchor_widths_p32": anchor_widths_p32,
-                            "seed": SEED,
-                        },
+    for epoch in range(EPOCHS):
+        epoch_loss = 0.0
+        num_batches = len(train_loader)
+        for batch_idx, (img_batch, lbl_batch, bbr_batch, _) in enumerate(train_loader):
+            img_batch = img_batch.to(device)
+            lbl_batch = [l.to(device) for l in lbl_batch]
+            bbr_batch = [b.to(device) for b in bbr_batch]
+            epoch_loss += step(
+                model, optimizer, img_batch, lbl_batch, bbr_batch,
+                anchor_grids_t, BBR_LAMBDA,
+            )
+            if batch_idx % 200 == 0:
+                print(f"  epoch {epoch+1}/{EPOCHS}  train batch {batch_idx}/{num_batches}", flush=True)
+        avg_loss = epoch_loss / num_batches
+        print(f"  epoch {epoch+1}/{EPOCHS}  running validation...", flush=True)
+        ap = evaluate(model, device, anchor_grids, val_loader, use_bbr=True)
+        ap_scores.append(ap)
+        if ap > best_ap:
+            best_ap = ap
+            best_epoch = epoch + 1
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            # persist the best checkpoint immediately so this long,
+            # unattended run never loses the best epoch on a crash
+            torch.save(
+                {
+                    "state_dict": best_state,
+                    "ap": best_ap,
+                    "epoch": best_epoch,
+                    "config": {
+                        "image_size": IMAGE_SIZE,
+                        "aspect_ratios": aspect_ratios,
+                        "anchor_widths_p16": anchor_widths_p16,
+                        "anchor_widths_p32": anchor_widths_p32,
+                        "seed": SEED,
                     },
-                    BASE_DIR / "ssd_multiscale.pth",
-                )
-            scheduler.step()
-            line = f"[{config}] epoch {epoch+1}/{EPOCHS}  loss={avg_loss:.4f}  AP={ap:.4f}"
-            print(line)
-            result_lines.append(line + "\n")
-            with open(BASE_DIR / "results.txt", "w") as f:
-                f.writelines(result_lines)
+                },
+                BASE_DIR / "ssd_multiscale.pth",
+            )
+        scheduler.step()
+        line = f"epoch {epoch+1}/{EPOCHS}  loss={avg_loss:.4f}  AP={ap:.4f}"
+        print(line)
+        result_lines.append(line + "\n")
+        with open(BASE_DIR / "results.txt", "w") as f:
+            f.writelines(result_lines)
 
-        if best_state is not None:
-            model.load_state_dict(best_state)
-        best_line = f"[{config}] best AP={best_ap:.4f} at epoch {best_epoch}/{EPOCHS} (used for test detections)"
-        print(best_line)
-        result_lines.append(best_line + "\n")
+    if best_state is not None:
+        model.load_state_dict(best_state)
+    best_line = f"best AP={best_ap:.4f} at epoch {best_epoch}/{EPOCHS} (used for test detections)"
+    print(best_line)
+    result_lines.append(best_line + "\n")
 
-        evaluate_test(
-            model, device, anchor_grids, IMAGE_SIZE, use_bbr,
-            output_path=str(BASE_DIR / f"test_detections_{config}.txt"),
-        )
-        result_lines.append("\n")
-
+    evaluate_test(
+        model, device, anchor_grids, IMAGE_SIZE, use_bbr=True,
+        output_path=str(BASE_DIR / "test_detections_bbr.txt"),
+    )
 
     with open(BASE_DIR / "results.txt", "w") as f:
         f.writelines(result_lines)
     print(f"Results saved to {BASE_DIR / 'results.txt'}")
 
-
     fig, ax = plt.subplots()
-    for config in configs:
-        ax.plot(range(1, EPOCHS + 1), ap_scores[config], label=config)
+    ax.plot(range(1, EPOCHS + 1), ap_scores)
+    ax.axvline(best_epoch, color="gray", linestyle="--", linewidth=1)
     ax.set_xlabel("Epoch")
-    ax.set_ylabel("Average Precision")
+    ax.set_ylabel("Validation AP (IoU ≥ 0.5)")
     ax.set_title("AP over Training")
-    ax.legend()
     fig.savefig(str(BASE_DIR / "ap_over_training.png"), bbox_inches="tight")
     plt.close(fig)
     print(f"AP plot saved to {BASE_DIR / 'ap_over_training.png'}")

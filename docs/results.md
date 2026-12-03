@@ -45,8 +45,8 @@ improvement.
 
 ## Final model — AP over training
 
-Multi-scale model, 80 epochs, seed-independent single run. Selected milestones
-from the per-epoch validation AP:
+Multi-scale model, 80 epochs, single run (no fixed seed at the time). Selected
+milestones from the per-epoch validation AP:
 
 | Epoch | Val AP | Note |
 |------:|-------:|------|
@@ -101,15 +101,11 @@ Honest negative results from development — recorded so they aren't re-tried:
 
 ## Plots
 
-Per-epoch validation AP for the final model is tabulated above and available in
-full in the training log the run writes to `ssd/results.txt`.
-
-A precision–recall curve is **not** bundled: the PR values come from the
-`calculate_ap_pr` evaluation routine, which is the course-provided grading
-script and is not redistributed here (see the **Evaluation** section of the
-README). Supplying your own `calculate_ap_pr` — it returns
-`(average_precision, precision, recall)` — regenerates both the AP number and
-the PR curve.
+`python -m ssd.train` writes the full per-epoch log to `ssd/results.txt` and an
+AP-over-training plot to `ssd/ap_over_training.png`. `calculate_ap_pr` in
+`ssd/metrics.py` also returns the precision and recall arrays for a PR curve.
+The plots of the original run are not bundled because that run's logs were not
+retained.
 
 ## Demo — visualizing detections
 
@@ -122,11 +118,11 @@ the images:
 
 ```bash
 # images from $MMP_DATA_ROOT/test, boxes with score >= 0.5, output ./demo/
-python scripts/visualize_detections.py --dets test_detections_bbr.txt
+python scripts/visualize_detections.py --dets ssd/test_detections_bbr.txt
 
 # a few high-confidence examples, at most 5 boxes each
 python scripts/visualize_detections.py \
-    --dets test_detections_bbr.txt --score 0.7 --limit 6 --max-boxes 5
+    --dets ssd/test_detections_bbr.txt --score 0.7 --limit 6 --max-boxes 5
 ```
 
 The detections file is the per-line `<id> <x1> <y1> <x2> <y2> <score>` format
@@ -139,10 +135,11 @@ clean rather than cluttered.
 - The original best checkpoint (0.8039) was not retained, so this repo ships
   without pretrained weights; `ssd/train.py` reproduces the training run from
   scratch. A fixed seed (42) was added, but the original run had no seed, so an
-  exact bit-for-bit 0.8039 is not guaranteed — expect the same ~0.80 plateau.
-- Evaluation (per-epoch AP and the test detections) requires a local
-  `ssd/evallib.py`; see the README **Evaluation** section for the expected
-  interface.
+  exact bit-for-bit 0.8039 is not guaranteed; expect the same ~0.80 plateau.
+- All APs above were measured with the course grader. `ssd/metrics.py` is an
+  independent implementation of the same protocol (VOC-style matching,
+  trapezoidal integration of the raw PR curve); on randomized test cases it
+  agrees with the grader to within 1e-7.
 
 ## References
 
