@@ -1,5 +1,7 @@
-import torch
+"""Anchor-relative box encoding (dx, dy, dw, dh) and its inverse."""
+
 import numpy as np
+import torch
 
 from .annotation import AnnotationRect
 
@@ -9,7 +11,11 @@ def get_bbr_loss(
     adjustments: torch.Tensor,
     groundtruths: torch.Tensor,
 ):
-    """
+    """Smooth-L1 loss on the anchor-relative encoding of the ground truth.
+
+    Used by the earlier single-scale models; the final model trains with the
+    CIoU loss in train.py instead.
+
     @param anchor_boxes: Batch of box coordinates from the anchor grid
     @param adjustments: Batch of adjustments of the prediction (#data, 4)
     @param groundtruths: Batch of ground truth data given as (x1, y1, x2, y2) (#data, 4)

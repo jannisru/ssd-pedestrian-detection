@@ -3,48 +3,33 @@
 # the best-matching ground-truth box for each anchor, used to train the
 # bounding-box regression head.
 
+import os
+import random
 from typing import Tuple
+
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
-
-# further imports:
-import torch.utils.data # imported because Pylance had a problem with "torch.utils.data.Dataset"
-
-import os
-import numpy as np
-from PIL import Image, ImageOps
-from torchvision.transforms import v2
 import torch.utils.data
+from PIL import Image, ImageOps
+from torch.utils.data import DataLoader
+from torchvision.transforms import v2
 
 from .annotation import read_groundtruth_file, AnnotationRect
 from .label_grid import get_label_grid
 
-# further imports for a7
-import random
-from pathlib import Path
-from PIL import ImageDraw, ImageEnhance
 
+# Training augmentation modes. They were compared in a controlled ablation
+# (see docs/journey.md, A7); the final model trains with "both".
+#
+# - "none":      baseline without augmentation.
+# - "color":     color jitter + random grayscale, for robustness to lighting.
+# - "geometric": horizontal flip, rotation up to +-15 degrees and a random
+#                square crop (70-100 %), for position/orientation invariance.
+#                Vertical flips are left out on purpose: upside-down people do
+#                not occur in pedestrian scenes.
+# - "both":      color + geometric combined.
+AUGMENTATION_MODES = ("none", "color", "geometric", "both")
 
-"""
-The four augmentation combinations are chosen to isolate and combine the two augmentation categories implemented above:
-
-- "none": Serves as the baseline without any augmentation. This is necessary as a reference point. Without it, no meaningful statement can
-  be made about whether augmentation helps or hurts performance.
-
-- "color": Applies brightness jitter and random grayscale only. The motivation is robustness against illumination variance, which is realistic for
-  pedestrian detection datasets captured under varying lighting conditions (e.g. indoor vs. outdoor). This combination isolates the effect of
-  color augmentation from geometric changes.
-
-- "geometric": Applies horizontal flip and small-angle rotation only. The motivation is position and orientation invariance. A detector should
-  recognize persons regardless of whether they appear on the left or right side of the frame, or are slightly tilted.
-  Vertical flip is intentionally excluded, as upside-down persons are unrealistic in pedestrian detection scenarios (see lecture).
-  This combination isolates the effect of geometric augmentation from color changes and allows direct comparison with
-  "color" to assess which augmentation type is more beneficial for this task.
-
-- "both": Applies all four augmentations simultaneously. This tests whether the effects of color and geometric augmentation are
-  complementary when combined. It also tests the boundary of "too much augmentation" (see lecture).
-"""
 
 class MMP_Dataset(torch.utils.data.Dataset):
     def __init__(
@@ -61,14 +46,10 @@ class MMP_Dataset(torch.utils.data.Dataset):
             for every image; __getitem__ returns one label grid and one BBR target grid per scale.
         @param min_iou: The minimum IoU that is required for an overlap for the label grid.
         @param is_test: Whether this is the test set (True) or the validation/training set (False)
-        @augmentation: Which augmentations to apply of:
-            "none": none augmentation
-            "color": colour space transformations only
-            "geometric": geometric transformation only
-            "both: both color and geometric transformations
+        @param augmentation: one of AUGMENTATION_MODES; ignored for the test set
         """
 
-        assert augmentation in ("none", "color", "geometric", "both")
+        assert augmentation in AUGMENTATION_MODES
 
         self.path_to_data = path_to_data
         self.image_size = image_size
@@ -100,7 +81,7 @@ class MMP_Dataset(torch.utils.data.Dataset):
             v2.ToImage(),
             v2.ToDtype(torch.float32, scale=True),
             v2.Resize((self.image_size, self.image_size)),
-            v2.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]) # same source as in the previous assignments
+            v2.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])  # ImageNet statistics
         ])
 
 
@@ -127,7 +108,6 @@ class MMP_Dataset(torch.utils.data.Dataset):
             fill=0,
         )
 
-        # new
         rects = [] if self.is_test else list(self.annotations[idx])
 
         if not self.is_test and self.augmentation in ("geometric", "both"):
@@ -263,8 +243,6 @@ class MMP_Dataset(torch.utils.data.Dataset):
 
         return tensor, label_tensors, bbr_target_tensors, image_id
 
-
-
     def __len__(self) -> int:
         return len(self.image_file_names)
 
@@ -295,10 +273,10 @@ def calculate_max_coverage(loader: DataLoader, min_iou: float) -> float:
     """
     @param loader: A DataLoader object, generated with the get_dataloader function.
     @param min_iou: Minimum IoU overlap that is required to count a ground truth box as covered.
-    @return: Ratio of how mamy ground truth boxes are covered by a label grid box. Must be a value between 0 and 1.
+    @return: Ratio of how many ground truth boxes are covered by a label grid box. Must be a value between 0 and 1.
     """
     dataset = loader.dataset
-    assert isinstance(dataset, MMP_Dataset) # inserted to avoid pylance warnings
+    assert isinstance(dataset, MMP_Dataset)
 
     if dataset.is_test:
         return 0.0
